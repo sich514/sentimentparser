@@ -11,7 +11,7 @@ from config import Settings
 from database import Database, ProblemRecord
 from ideas import idea_record, save_ideas_json
 from llm import LLMClient
-from twitter_client import TwitterClient
+from twitter_client import TwitterAPIError, TwitterClient
 
 
 class JsonFormatter(logging.Formatter):
@@ -75,8 +75,15 @@ async def fetch_only() -> None:
     try:
         all_tweets = []
         for query in QUERIES:
-            tweets = await twitter.fetch_recent_tweets(query, max_results=settings.tweets_per_query)
-            all_tweets.extend(tweets)
+            try:
+                tweets = await twitter.fetch_recent_tweets(query, max_results=settings.tweets_per_query)
+                all_tweets.extend(tweets)
+            except TwitterAPIError as exc:
+                logging.error(
+                    "Twitter API access error",
+                    extra={"query": query, "error": str(exc)},
+                )
+                raise
         saved = db.save_raw_tweets(all_tweets)
         logging.info("Saved raw tweets", extra={"count": saved})
     finally:
@@ -159,12 +166,16 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
 
-    if args.command == "run_agent":
-        asyncio.run(run_agent())
-    elif args.command == "fetch_only":
-        asyncio.run(fetch_only())
-    elif args.command == "generate_only":
-        asyncio.run(generate_only())
+    try:
+        if args.command == "run_agent":
+            asyncio.run(run_agent())
+        elif args.command == "fetch_only":
+            asyncio.run(fetch_only())
+        elif args.command == "generate_only":
+            asyncio.run(generate_only())
+    except TwitterAPIError as exc:
+        logging.error("Startup agent failed due to Twitter API permissions", extra={"error": str(exc)})
+        raise SystemExit(2) from exc
 
 
 if __name__ == "__main__":

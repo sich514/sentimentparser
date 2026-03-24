@@ -11,6 +11,10 @@ from database import TweetRecord
 logger = logging.getLogger(__name__)
 
 
+class TwitterAPIError(RuntimeError):
+    """Raised when Twitter/X API responds with a non-retryable error."""
+
+
 class TwitterClient:
     def __init__(self, bearer_token: str, base_url: str = "https://api.twitter.com/2") -> None:
         self.bearer_token = bearer_token
@@ -37,6 +41,19 @@ class TwitterClient:
                     logger.warning("Twitter rate-limited", extra={"query": query, "backoff": backoff})
                     await asyncio.sleep(backoff)
                     continue
+                if response.status_code == 403:
+                    details = ""
+                    try:
+                        payload = response.json()
+                        details = payload.get("detail") or str(payload.get("errors", ""))
+                    except Exception:
+                        details = response.text[:200]
+                    raise TwitterAPIError(
+                        "Twitter API returned 403 Forbidden. "
+                        "Check that your app/project has access to the v2 recent search endpoint, "
+                        "that your Bearer token is from the same project, and that the account has active API access. "
+                        f"Response details: {details}"
+                    )
                 response.raise_for_status()
                 payload: dict[str, Any] = response.json()
                 data = payload.get("data", [])
